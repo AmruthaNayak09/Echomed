@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Parkinson's Voice Detection</title>
+  <style>
+    body {
+      background: #111;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      padding: 20px;
+    }
+    canvas {
+      border: 2px solid cyan;
+      border-radius: 10px;
+      margin-top: 20px;
+      background: #000;
+    }
+    button {
+      background: cyan;
+      color: #000;
+      border: none;
+      padding: 10px 20px;
+      margin: 10px;
+      font-size: 16px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button:disabled {
+      background: #555;
+      cursor: not-allowed;
+    }
+    .loader {
+      display: none;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Parkinson's Detection from Voice</h1>
+
+  <canvas id="waveform" width="500" height="200"></canvas><br>
+
+  <button id="recordBtn">🎙 Record</button>
+  <button id="stopBtn" disabled>⏹ Stop</button>
+  <button id="predictBtn">🔍 Predict</button>
+
+  <div id="loader" class="loader">Processing...</div>
+  <h2 id="result"></h2>
+
+  <hr style="margin:30px 0;">
+
+  <h3>Or Upload an Audio File</h3>
+  <form id="uploadForm">
+    <input type="file" accept="audio/*">
+    <button type="submit">Upload & Predict</button>
+  </form>
+  <div id="uploadLoader" class="loader">Processing...</div>
+  <h2 id="uploadResult"></h2>
+
+<script>
+const waveform = document.getElementById('waveform');
+const ctx = waveform.getContext('2d');
+let phase = 0, animationId;
+let mediaRecorder, audioChunks = [], recordedBlob = null;
+
+function drawWave() {
+  ctx.clearRect(0, 0, waveform.width, waveform.height);
+  ctx.beginPath();
+  for (let x = 0; x < waveform.width; x++) {
+    const y = waveform.height / 2 + Math.sin((x + phase) * 0.05) * 25 * Math.sin(x * 0.02);
+    ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = 'cyan';
+  ctx.lineWidth = 3;
+  ctx.shadowBlur = 15;
+  ctx.shadowColor = 'cyan';
+  ctx.stroke();
+  phase += 4;
+  animationId = requestAnimationFrame(drawWave);
+}
+
+function stopWave() {
+  cancelAnimationFrame(animationId);
+  ctx.clearRect(0, 0, waveform.width, waveform.height);
+}
+
+document.getElementById('recordBtn').addEventListener('click', async () => {
+  audioChunks = [];
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+    mediaRecorder.start();
+    drawWave();
+    document.getElementById('recordBtn').disabled = true;
+    document.getElementById('stopBtn').disabled = false;
+  } catch (err) {
+    alert("Microphone access denied!");
+  }
+});
+
+document.getElementById('stopBtn').addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    mediaRecorder.stop();
+    stopWave();
+    mediaRecorder.onstop = () => {
+      // 🔹 Changed to record as webm
+      recordedBlob = new Blob(audioChunks, { type: 'audio/webm' });
+      document.getElementById('recordBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+    };
+  }
+});
+
+document.getElementById('predictBtn').addEventListener('click', () => {
+  if (!recordedBlob) {
+    alert("Please record audio first!");
+    return;
+  }
+
+  const formData = new FormData();
+  // 🔹 Changed filename to recorded.webm
+  formData.append("file", recordedBlob, "recorded.webm");
+
+  document.getElementById('loader').style.display = 'block';
+  drawWave();
+
+  fetch("/predict", {
+    method: "POST",
+    body: formData
+  })
+  .then(res => res.json())
+  .then(data => {
+    stopWave();
+    document.getElementById('loader').style.display = 'none';
+    if (data.error) {
+      document.getElementById('result').textContent = "Error: " + data.error;
+    } else {
+      document.getElementById('result').textContent =
+        `Prediction: ${data.prediction} (Confidence: ${data.confidence}%)`;
+    }
+  })
+  .catch(err => {
+    stopWave();
+    document.getElementById('loader').style.display = 'none';
+    document.getElementById('result').textContent = "Error: " + err.message;
+  });
+});
+
+document.getElementById('uploadForm').addEventListener('submit', function(e) {
+  e.preventDefault();
+
+  const fileInput = this.querySelector('input[type="file"]');
+  if (!fileInput.files.length) return alert("Please select a file");
+
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+
+  document.getElementById('uploadLoader').style.display = 'block';
+  drawWave();
+
+  fetch("/predict_file", {
+    method: "POST",
+    body: formData
+  })
+  .then(res => res.json())
+  .then(data => {
+    stopWave();
+    document.getElementById('uploadLoader').style.display = 'none';
+
+    if (data.error) {
+      document.getElementById('uploadResult').textContent = "Error: " + data.error;
+    } else {
+      document.getElementById('uploadResult').textContent =
+        `Prediction: ${data.prediction} (Confidence: ${data.confidence}%)`;
+    }
+  })
+  .catch(err => {
+    stopWave();
+    document.getElementById('uploadLoader').style.display = 'none';
+    document.getElementById('uploadResult').textContent = "Error: " + err.message;
+  });
+});
+</script>
+
+</body>
+</html>
